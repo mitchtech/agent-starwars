@@ -1,0 +1,28 @@
+{
+  "name": "starwars",
+  "displayName": "Agent Star Wars",
+  "description": "R2-D2 and C-3PO sound notifications for coding agents: Thank the Maker!",
+  "version": "0.2.0",
+  "logo": "assets/previews/icon.png",
+  "author": {
+    "name": "Michael J. Mitchell",
+    "email": "michael@mitchtech.net",
+    "url": "https://github.com/mitchtech"
+  },
+  "homepage": "https://mitchtech.github.io/agent-starwars/",
+  "repository": "https://github.com/mitchtech/agent-starwars",
+  "license": "MIT",
+  "keywords": [
+    "audio",
+    "notifications",
+    "coding-agents",
+    "star-wars",
+    "r2-d2",
+    "c-3po",
+    "droid",
+    "pet",
+    "custom-pet",
+    "codex-pet",
+    "companion"
+  ]
+}

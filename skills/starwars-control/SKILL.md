@@ -12,6 +12,9 @@ description: >-
   "stop the annoyed lines", "stop don't get technical with me", "enable subagent sounds",
   "enable tool failure sounds", "enable compaction sounds", "turn on session end sounds",
   "we're doomed sound", "power alarm", "out of power sound", "set a power budget",
+  "background agent sounds", "turn off agent completed", "usage resumed sound",
+  "permission denied sound", "auto mode denied", "task completed sounds",
+  "teammate idle sounds", "interrupt sound",
   "statusline power meter", "preview a droid sound", "play thank the maker", or asks to
   inspect or adjust Agent Star Wars notifications.
   DO NOT TRIGGER when: the user wants operating system volume controls, unrelated
@@ -52,6 +55,12 @@ into the corresponding event:
 | Subagents starting | `subagent_started` |
 | Compaction ("Where did I go?") | `context_compacting` |
 | Session end | `session_ended` |
+| Background session finished (Claude Code agent view) | `agent_completed` |
+| Usage limit reset and the paused task resumed | `quota_resumed` |
+| Auto mode denied a tool call | `permission_denied` |
+| Task list item completed | `task_completed` |
+| Agent-team teammate idle | `teammate_idle` |
+| Interrupted turn (Codex) or canceled run (Antigravity) | `interrupted` |
 | Rare extras ("I am not the droid you're looking for.", R2 laughing) | `easter-egg` |
 
 Droid modes: `duo` (the default) gives R2-D2's short beeps to frequent, low-stakes
@@ -73,6 +82,12 @@ troubleshooting do not imply muting, unmuting, switching droids, applying a
 preset, or playing audio. Always specify an event or explicit `all`. Global
 mute/unmute preserves event preferences. Presets change event enablement and
 preserve clips, droid, and global mute.
+
+Claude Code and Gemini CLI can also set a droid and preset at install time.
+Those are defaults: a saved `droid` or `preset` wins, and `status` shows both.
+To change the install-time choice itself, point the user to
+`/plugin configure starwars@agent-starwars` (Claude Code) or
+`gemini extensions config agent-starwars` (Gemini CLI).
 
 Changes persist outside plugin caches and take effect on the next hook. Report
 the resulting status. If `AGENT_STARWARS_MUTE` overrides the saved preference, explain

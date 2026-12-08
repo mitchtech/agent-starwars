@@ -1,0 +1,13 @@
+{
+  "name": "Star Wars R2-D2",
+  "base": "dark",
+  "overrides": {
+    "claude": "#4fc3f7",
+    "permission": "#ffd76a",
+    "suggestion": "#a8e6ff",
+    "success": "#46c26b",
+    "warning": "#ffd76a",
+    "error": "#ff4a3d",
+    "promptBorder": "#1d4a72"
+  }
+}

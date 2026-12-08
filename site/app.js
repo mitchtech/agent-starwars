@@ -27,6 +27,7 @@ const MOODS = {
   session_started: 'jumping', prompt_submitted: 'working', annoyed: 'failure', approval_required: 'waiting', input_required: 'waiting',
   ready_for_input: 'waiting', turn_completed: 'jumping', out_of_power: 'failure', power_low: 'review', transmission_cut: 'failure', error: 'failure',
   tool_failed: 'failure', subagent_started: 'moving', context_compacting: 'review', session_ended: 'moving', 'easter-egg': 'jumping',
+  agent_completed: 'jumping', quota_resumed: 'jumping', permission_denied: 'failure', task_completed: 'review', teammate_idle: 'waiting', interrupted: 'failure',
 };
 const mood = event => (event.includes('destructive') ? 'failure' : MOODS[event.split(' ')[0]] || 'waiting');
 

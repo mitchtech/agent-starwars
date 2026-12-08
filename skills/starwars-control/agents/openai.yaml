@@ -1,0 +1,5 @@
+interface:
+  display_name: "Star Wars Control"
+  short_description: "Inspect, mute, and switch droids for Agent Star Wars sounds"
+  brand_color: "#2F6FD6"
+  default_prompt: "Show my Agent Star Wars sound status"
