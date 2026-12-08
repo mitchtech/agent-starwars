@@ -32,6 +32,7 @@ const DUO = {
   session_started: 'r2d2', prompt_submitted: 'r2d2', annoyed: 'c3po', approval_required: 'c3po', input_required: 'c3po',
   ready_for_input: 'c3po', turn_completed: 'c3po', out_of_power: 'c3po', power_low: 'c3po', transmission_cut: 'c3po',
   error: 'c3po', tool_failed: 'r2d2', subagent_started: 'r2d2', context_compacting: 'c3po', session_ended: 'r2d2',
+  agent_completed: 'c3po', quota_resumed: 'c3po', permission_denied: 'c3po', task_completed: 'r2d2', teammate_idle: 'r2d2', interrupted: 'c3po',
 };
 const CHANGES = new Set(['Bash', 'PowerShell', 'Write', 'Edit', 'NotebookEdit', 'apply_patch', 'run_shell_command', 'write_file', 'replace']);
 // Destructive shell and SQL patterns. Only the resulting boolean leaves normalize(); commands are never stored.
@@ -53,6 +54,8 @@ const EASTER_EGG_EVENTS = new Set(['session_started', 'prompt_submitted', 'ready
 const OUT_OF_POWER = new Set(['rate_limit', 'billing_error', 'account_on_hold']);
 // Three prompts inside this window turn the third into an annoyed cue, the way C-3PO loses patience with R2-D2.
 const ANNOYED = { count: 3, windowMs: 10000 };
+// Claude Code exports plugin userConfig as CLAUDE_PLUGIN_OPTION_*; Gemini CLI extension settings use the AGENT_STARWARS_DEFAULT_* names.
+const INSTALL_OPTIONS = { droid: ['AGENT_STARWARS_DEFAULT_DROID', 'CLAUDE_PLUGIN_OPTION_DROID'], preset: ['AGENT_STARWARS_DEFAULT_PRESET', 'CLAUDE_PLUGIN_OPTION_PRESET'] };
 export const DEFAULTS = {
   muted: false,
   audioDir: null,
@@ -83,9 +86,15 @@ export const DEFAULTS = {
     subagent_started: { enabled: false, clips: ['r2-off-he-goes', 'c3po-embark'] },
     context_compacting: { enabled: false, clips: ['r2-pondering', 'c3po-where-did-i-go'] },
     session_ended: { enabled: false, clips: ['r2-power-down', 'c3po-traumatic', 'c3po-good-day'] },
+    agent_completed: { enabled: true, clips: ['r2-win', 'c3po-how-wonderful'] },
+    quota_resumed: { enabled: true, clips: ['r2-cheer', 'c3po-thank-the-maker'] },
+    permission_denied: { enabled: true, clips: ['r2-disagree', 'c3po-not-programmed'] },
+    task_completed: { enabled: false, clips: ['r2-agree-bright', 'c3po-see-your-point'] },
+    teammate_idle: { enabled: false, clips: ['r2-thinking', 'c3po-stand-here'] },
+    interrupted: { enabled: false, clips: ['r2-query', 'c3po-what-is-happening'] },
   },
 };
-const ATTENTION = ['approval_required', 'input_required', 'ready_for_input', 'out_of_power', 'power_low', 'transmission_cut'];
+const ATTENTION = ['approval_required', 'input_required', 'ready_for_input', 'out_of_power', 'power_low', 'transmission_cut', 'agent_completed', 'quota_resumed'];
 
 export function dangerous(command) {
   return typeof command === 'string' && DANGER.some(pattern => pattern.test(command));
@@ -109,9 +118,32 @@ function clips(value) {
   return Array.isArray(value) && value.length > 0 && value.every(clip => CLIPS.includes(clip));
 }
 
+// Choices made when the host installed the plugin. They sit between the defaults and the saved config file,
+// so `agent-starwars droid` and `preset` still win. An empty value means the user left the choice unset.
+export function installOptions(env = process.env) {
+  const options = {};
+  for (const [key, names] of Object.entries(INSTALL_OPTIONS)) {
+    const name = names.find(candidate => typeof env[candidate] === 'string' && env[candidate].trim() !== '');
+    if (name) options[key] = env[name].trim().toLowerCase();
+  }
+  return options;
+}
+
+function applyInstallOptions(config, options) {
+  if (options.droid !== undefined) {
+    if (!VOICES.includes(options.droid)) throw new Error(`Install option droid must be ${VOICES.join(', ')}`);
+    config.droid = options.droid;
+  }
+  if (options.preset !== undefined) {
+    if (!['default', 'attention'].includes(options.preset)) throw new Error('Install option preset must be default or attention');
+    if (options.preset === 'attention') for (const [event, rule] of Object.entries(config.events)) rule.enabled = ATTENTION.includes(event);
+  }
+}
+
 export function configuration(env = process.env) {
   const paths = locations(env);
   const config = structuredClone(DEFAULTS);
+  applyInstallOptions(config, installOptions(env));
   const overrides = existsSync(paths.config) ? JSON.parse(readFileSync(paths.config, 'utf8')) : {};
   if (!object(overrides) || Object.keys(overrides).some(key => !Object.hasOwn(config, key))) throw new Error('Unknown configuration field');
   for (const key of ['muted', 'audioDir', 'cooldownMs', 'droid']) {
@@ -192,12 +224,14 @@ export function status(env = process.env) {
   const settings = configuration(env);
   return { ...settings, environmentOverrides: Object.fromEntries(
     ['AGENT_STARWARS_MUTE', 'AGENT_STARWARS_AUDIO_DIR', 'AGENT_STARWARS_CONFIG', 'AGENT_STARWARS_STATE_DIR']
-      .filter(key => env[key] !== undefined).map(key => [key, env[key]])) };
+      .filter(key => env[key] !== undefined).map(key => [key, env[key]])), installOptions: installOptions(env) };
 }
 
 function printStatus(settings) {
   console.log(`Config: ${settings.paths.config}`);
   console.log(`Muted: ${settings.config.muted}${Object.hasOwn(settings.environmentOverrides, 'AGENT_STARWARS_MUTE') ? ' (AGENT_STARWARS_MUTE overrides the saved preference)' : ''}`);
+  const options = Object.entries(settings.installOptions || {});
+  if (options.length) console.log(`Install options: ${options.map(([key, value]) => `${key} ${value}`).join(', ')} (saved preferences take precedence)`);
   printRules(settings.config);
 }
 
@@ -235,6 +269,16 @@ export function normalize(payload, agent) {
     return event ? { event, agent, session: typeof payload.session_id === 'string' ? payload.session_id : 'default',
       change: CHANGES.has(payload.details?.tool_name), danger: event === 'approval_required' && dangerous(payload.details?.command), fallback: false } : null;
   }
+  if (agent === 'antigravity') {
+    // Antigravity CLI hooks use camelCase fields. Only SessionStart and Stop are registered; the other events run per model or tool call.
+    let event;
+    if (payload.hookEventName === 'SessionStart') event = 'session_started';
+    else if (payload.hookEventName === 'Stop' && !payload.continuationActive) {
+      const reason = payload.terminationReason;
+      event = reason === 'ERROR' ? 'error' : reason === 'USER_CANCELED' ? 'interrupted' : reason === 'MAX_TOKEN_BUDGET_EXCEEDED' ? 'transmission_cut' : 'turn_completed';
+    }
+    return event ? { event, agent, session: typeof payload.conversationId === 'string' ? payload.conversationId : 'default', change: false, danger: false, fallback: false } : null;
+  }
   // Only lifecycle events suppress identified subagents; their approval prompts still need attention.
   if (['SessionStart', 'Stop', 'SessionEnd', 'PreCompact'].includes(native) && payload.agent_id) return null;
   let event;
@@ -250,6 +294,10 @@ export function normalize(payload, agent) {
   } else if (native === 'PreCompact') event = 'context_compacting';
   else if (native === 'SessionEnd') event = 'session_ended';
   else if (native === 'SubagentStart') event = 'subagent_started';
+  else if (agent === 'codex' && native === 'Interrupt') event = 'interrupted';
+  else if (agent === 'claude' && native === 'PermissionDenied') event = 'permission_denied';
+  else if (agent === 'claude' && native === 'TaskCompleted') event = 'task_completed';
+  else if (agent === 'claude' && native === 'TeammateIdle') event = 'teammate_idle';
   else if (agent === 'claude' && native === 'PostToolUseFailure' && !payload.is_interrupt) event = 'tool_failed';
   else if (agent === 'claude' && native === 'Notification') {
     if (payload.notification_type === 'permission_prompt') {
@@ -258,6 +306,8 @@ export function normalize(payload, agent) {
     } else if (['idle_prompt', 'quota_auto_resume_stale'].includes(payload.notification_type)) event = 'ready_for_input';
     else if (['elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input'].includes(payload.notification_type)) event = 'input_required';
     else if (payload.notification_type === 'quota_auto_resume_disabled') event = 'out_of_power';
+    else if (payload.notification_type === 'quota_auto_resume_fired') event = 'quota_resumed';
+    else if (payload.notification_type === 'agent_completed') event = 'agent_completed';
   }
   return event ? { event, agent, session: typeof payload.session_id === 'string' ? payload.session_id : 'default', change: CHANGES.has(payload.tool_name),
     danger: event === 'approval_required' && dangerous(payload.tool_input?.command), fallback } : null;
@@ -468,9 +518,9 @@ export async function main(argv = process.argv.slice(2)) {
     }
     if (command === 'hook') {
       const { values } = parseArgs({ args, options: { agent: { type: 'string' } } });
-      if (!['claude', 'codex', 'gemini'].includes(values.agent)) throw new Error('Specify --agent claude, codex, or gemini');
-      // Gemini always receives neutral JSON, including malformed-input/config paths.
-      if (values.agent === 'gemini') console.log('{}');
+      if (!['claude', 'codex', 'gemini', 'antigravity'].includes(values.agent)) throw new Error('Specify --agent claude, codex, gemini, or antigravity');
+      // Gemini and Antigravity always receive neutral JSON, including malformed-input/config paths.
+      if (['gemini', 'antigravity'].includes(values.agent)) console.log('{}');
       let input = '';
       process.stdin.setEncoding('utf8');
       for await (const chunk of process.stdin) {
@@ -533,7 +583,7 @@ export async function main(argv = process.argv.slice(2)) {
       return 0;
     }
     if (command && !['--help', '-h'].includes(command)) throw new Error(`Unknown command: ${command}`);
-    console.log('Agent Star Wars\n\nagent-starwars hook --agent claude|codex|gemini\nagent-starwars play EVENT [--session ID] [--tool TOOL] [--command CMD]\nagent-starwars preview CLIP\nagent-starwars pet install [r2d2|c3po] [--replace]\nagent-starwars pet status [r2d2|c3po] [--json]\nagent-starwars pet uninstall [r2d2|c3po]\nagent-starwars doctor [--pet [r2d2|c3po]]\nagent-starwars config [--effective]\nagent-starwars status [--json]\nagent-starwars mute EVENT|easter-egg|all\nagent-starwars unmute EVENT|easter-egg|all\nagent-starwars preset default|attention\nagent-starwars droid r2d2|c3po|both|duo\nagent-starwars statusline  (reads Claude Code status line JSON on stdin)\nagent-starwars list [--json]');
+    console.log('Agent Star Wars\n\nagent-starwars hook --agent claude|codex|gemini|antigravity\nagent-starwars play EVENT [--session ID] [--tool TOOL] [--command CMD]\nagent-starwars preview CLIP\nagent-starwars pet install [r2d2|c3po] [--replace]\nagent-starwars pet status [r2d2|c3po] [--json]\nagent-starwars pet uninstall [r2d2|c3po]\nagent-starwars doctor [--pet [r2d2|c3po]]\nagent-starwars config [--effective]\nagent-starwars status [--json]\nagent-starwars mute EVENT|easter-egg|all\nagent-starwars unmute EVENT|easter-egg|all\nagent-starwars preset default|attention\nagent-starwars droid r2d2|c3po|both|duo\nagent-starwars statusline  (reads Claude Code status line JSON on stdin)\nagent-starwars list [--json]');
     return 0;
   } catch (error) {
     if (!quiet) console.error(`Agent Star Wars: ${error.message}`);

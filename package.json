@@ -1,6 +1,6 @@
 {
   "name": "agent-starwars",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "R2-D2 and C-3PO sound notifications for coding agents: Thank the Maker!",
   "type": "module",
   "bin": {
@@ -24,8 +24,11 @@
     "pets",
     "plugin.json",
     ".claude-plugin",
+    ".antigravity-plugin",
     ".agents/plugins",
     "hooks",
+    "themes",
+    "hooks.json",
     "docs",
     "CHANGELOG.md",
     "assets/previews/icon.png",
@@ -60,6 +63,7 @@
     "gemini-cli",
     "gemini-cli-extension",
     "codex-pet",
-    "custom-pets"
+    "custom-pets",
+    "antigravity"
   ]
 }

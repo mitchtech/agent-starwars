@@ -35,7 +35,7 @@
 </table>
 
 R2-D2 and C-3PO sound notifications for coding agents. Native sound
-integrations for **Claude Code**, **Codex**, and **Gemini CLI**, plus a small
+integrations for **Claude Code**, **Codex**, **Gemini CLI**, and **Antigravity CLI**, plus a small
 event interface for other agents and scripts. One shared player supports macOS,
 Linux, and Windows. Codex pet slots for both droids are ready and waiting for
 art.
@@ -95,7 +95,11 @@ claude plugin install starwars@agent-starwars
 ```
 
 Inside a Claude Code session, the same steps are `/plugin marketplace add` and
-`/plugin install`.
+`/plugin install`. Installing from `/plugin` asks for a droid and a sound preset;
+change them later with `/plugin configure starwars@agent-starwars`. The
+`claude plugin install` command does not prompt; add `--config droid=c3po` to
+choose. These choices need Claude Code 2.1.271 or newer. The plugin also adds
+the **Star Wars R2-D2** and **Star Wars C-3PO** color themes to `/theme`.
 
 ### Codex
 
@@ -126,7 +130,20 @@ gemini extensions link ./dist/gemini
 The repository root is for shared sources and discovery; Gemini's executable
 hook file is included in the generated extension, not the source root. Install
 published release assets rather than linking the repository root or a raw Git
-branch. See [Gemini integration](docs/gemini.md).
+branch. Installation asks for optional droid and preset settings, and the
+extension adds the **Star Wars R2-D2** and **Star Wars C-3PO** themes to `/theme`.
+See [Gemini integration](docs/gemini.md).
+
+### Antigravity CLI
+
+```bash
+agy plugin install https://github.com/mitchtech/agent-starwars
+```
+
+Antigravity CLI (`agy`) has no permission or notification hook, so it gets
+session start, "Oh, thank the Maker.", and, when enabled, the error and
+interruption cues; the transmission-cut cue plays when a run exceeds its token budget. Approval and question alerts are not available there. See
+[Antigravity integration](docs/antigravity.md).
 
 ### Running alongside the sibling plugins
 
@@ -200,6 +217,12 @@ speaks by default.
 | `subagent_started` | A subagent starts work | rolling-off chirp / "If we must embark on a mission together, could I please ask that you refrain from pulling me apart?" | R2 | Off |
 | `context_compacting` | Context is about to be compacted | pondering chatter / "Where did I go?" | 3PO | Off |
 | `session_ended` | A session ends | power-down moan / "What a traumatic experience." "Good day." | R2 | Off |
+| `agent_completed` | A Claude Code background session finishes | excited trill / "Oh, how wonderful!" | 3PO | On for Claude |
+| `quota_resumed` | Claude Code resumes a task paused by a usage limit | happy whistle / "Oh, thank the Maker." | 3PO | On for Claude |
+| `permission_denied` | Claude Code's auto mode denies a tool call | short raspberry / "I have not been programmed to do this, I'm afraid." | 3PO | On for Claude |
+| `task_completed` | An agent marks a task done | bright affirmative beep / "I see your point, sir." | R2 | Off |
+| `teammate_idle` | An agent-team teammate goes idle | thoughtful burble / "I shall stand here for as long as it takes to be of service." | R2 | Off |
+| `interrupted` | You interrupt a Codex turn or cancel an Antigravity run | questioning beep / "What is happening?" | 3PO | Off |
 | Easter egg | | R2 laughing, R2 singing / "I am terribly sorry, but I am not the droid you're looking for." "I am fluent in over six million forms of communication." and more | Both | 2% of session, prompt, ready, and completion cues |
 
 `turn_completed` is on by default: "Thank the Maker" is the line people install
@@ -289,10 +312,11 @@ agent-starwars config --effective
 Changes persist immediately and apply to the next hook, without restarting.
 Global mute/unmute preserves individual event preferences.
 
-- The **attention** preset keeps the approval, question, ready, and usage
-  alarms (`out_of_power`, `power_low`, `transmission_cut`). It turns off
-  session, prompt, annoyed, completion, error, tool-failure, subagent,
-  compaction, and session-end cues.
+- The **attention** preset keeps the approval, question, ready, background
+  completion, and usage cues (`out_of_power`, `power_low`, `transmission_cut`,
+  `agent_completed`, `quota_resumed`). It turns off session, prompt, annoyed,
+  completion, error, tool-failure, subagent, compaction, permission-denied,
+  task, teammate, interruption, and session-end cues.
 - The **default** preset restores event enablement. It leaves your custom
   clips, droid, audio directory, easter-egg setting, and global mute
   preference unchanged.
@@ -356,8 +380,16 @@ writing anything.
 | `AGENT_STARWARS_CONFIG` | Explicit configuration file path |
 | `AGENT_STARWARS_AUDIO_DIR` | Overrides the audio directory |
 | `AGENT_STARWARS_STATE_DIR` | Overrides the local playback state directory |
+| `AGENT_STARWARS_DEFAULT_DROID` | Install-time droid, below saved preferences (Gemini CLI setting) |
+| `AGENT_STARWARS_DEFAULT_PRESET` | Install-time preset, below saved preferences (Gemini CLI setting) |
 
 Configure environment variables before starting the agent.
+
+Install-time choices (Claude Code `userConfig`, exported as
+`CLAUDE_PLUGIN_OPTION_DROID` and `CLAUDE_PLUGIN_OPTION_PRESET`, or Gemini CLI extension settings) replace the built-in defaults.
+A choice saved with `agent-starwars droid` or `agent-starwars preset` takes precedence over them, and `agent-starwars status`
+shows both. The status line command runs outside the plugin
+and sees only saved preferences, so its power alarms use the saved droid.
 
 Repeats and overlaps are handled like this:
 

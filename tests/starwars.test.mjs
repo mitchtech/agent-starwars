@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { configuration, dangerous, DEFAULTS, enlist, escalate, locations, normalize, playback, player, power, powerCue, reserve, status, updateConfiguration } from '../scripts/starwars.mjs';
+import { configuration, dangerous, DEFAULTS, installOptions, enlist, escalate, locations, normalize, playback, player, power, powerCue, reserve, status, updateConfiguration } from '../scripts/starwars.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = join(ROOT, 'scripts', 'starwars.mjs');
@@ -16,7 +16,7 @@ function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'agent starwars '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = { ...process.env, AGENT_STARWARS_CONFIG: join(root, 'config.json'), AGENT_STARWARS_STATE_DIR: join(root, 'state'), AGENT_STARWARS_MUTE: '0' };
-  delete env.AGENT_STARWARS_AUDIO_DIR;
+  for (const key of ["AGENT_STARWARS_AUDIO_DIR", "AGENT_STARWARS_DEFAULT_PRESET", "CLAUDE_PLUGIN_OPTION_PRESET", "AGENT_STARWARS_DEFAULT_DROID", "CLAUDE_PLUGIN_OPTION_DROID"]) delete env[key];
   return { root, env, settings: () => configuration(env) };
 }
 
@@ -426,7 +426,7 @@ test('StopFailure types, quota notifications, subagent starts, and tool failures
   for (const error of ['server_error', 'overloaded', 'invalid_request', 'unknown', undefined]) assert.equal(normalize({ hook_event_name: 'StopFailure', error }, 'claude').event, 'error');
   assert.equal(normalize({ hook_event_name: 'Notification', notification_type: 'quota_auto_resume_disabled' }, 'claude').event, 'out_of_power');
   assert.equal(normalize({ hook_event_name: 'Notification', notification_type: 'quota_auto_resume_stale' }, 'claude').event, 'ready_for_input');
-  assert.equal(normalize({ hook_event_name: 'Notification', notification_type: 'quota_auto_resume_fired' }, 'claude'), null);
+  assert.equal(normalize({ hook_event_name: 'Notification', notification_type: 'quota_auto_resume_fired' }, 'claude').event, 'quota_resumed');
   for (const agent of ['claude', 'codex']) assert.equal(normalize({ hook_event_name: 'SubagentStart', agent_id: 'child', agent_type: 'Explore' }, agent).event, 'subagent_started');
   assert.equal(normalize({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', error: 'Exit code 1' }, 'claude').event, 'tool_failed');
   assert.equal(normalize({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', is_interrupt: true }, 'claude'), null);
@@ -534,4 +534,99 @@ test('statusline always prints one line and exits cleanly, even on bad input', t
   }
   writeFileSync(f.env.AGENT_STARWARS_CONFIG, '{');
   assert.equal(run(JSON.stringify({ rate_limits: { five_hour: { used_percentage: 90 } } })).stdout, '⚡\n');
+});
+
+test('newer Claude and Codex events map to their own cues on the host that sends them', () => {
+  for (const [payload, expected] of [
+    [{ hook_event_name: 'Notification', notification_type: 'agent_completed' }, 'agent_completed'],
+    [{ hook_event_name: 'PermissionDenied', tool_name: 'Bash', reason: 'classifier' }, 'permission_denied'],
+    [{ hook_event_name: 'TaskCompleted', task_id: '1', task_subject: 'private subject' }, 'task_completed'],
+    [{ hook_event_name: 'TeammateIdle', teammate_name: 'reviewer' }, 'teammate_idle'],
+  ]) {
+    assert.equal(normalize(payload, 'claude').event, expected);
+    assert.equal(normalize(payload, 'codex'), null);
+  }
+  assert.equal(normalize({ hook_event_name: 'Notification', notification_type: 'quota_auto_resume_fired' }, 'claude').event, 'quota_resumed');
+  assert.equal(normalize({ hook_event_name: 'Interrupt', turn_id: 't' }, 'codex').event, 'interrupted');
+  assert.equal(normalize({ hook_event_name: 'Interrupt' }, 'claude'), null);
+  for (const native of ['PreModelRequest', 'PostModelRequest', 'PostCompact', 'SubagentStop']) assert.equal(normalize({ hook_event_name: native, status: 'failed' }, 'codex'), null);
+  for (const event of ['agent_completed', 'quota_resumed', 'permission_denied']) assert.equal(DEFAULTS.events[event].enabled, true, event);
+  for (const event of ['task_completed', 'teammate_idle', 'interrupted']) assert.equal(DEFAULTS.events[event].enabled, false, event);
+});
+
+test('Antigravity SessionStart and Stop map by termination reason, ignoring continuations', () => {
+  const stop = terminationReason => normalize({ hookEventName: 'Stop', conversationId: 'c', terminationReason, fullyIdle: true }, 'antigravity');
+  assert.equal(normalize({ hookEventName: 'SessionStart', conversationId: 'c' }, 'antigravity').event, 'session_started');
+  assert.equal(normalize({ hookEventName: 'SessionStart', conversationId: 'c' }, 'antigravity').session, 'c');
+  for (const reason of ['NO_TOOL_CALL', 'MAX_INVOCATIONS', 'TERMINAL_STEP_TYPE', undefined]) assert.equal(stop(reason).event, 'turn_completed');
+  assert.equal(stop('ERROR').event, 'error');
+  assert.equal(stop('USER_CANCELED').event, 'interrupted');
+  assert.equal(stop('MAX_TOKEN_BUDGET_EXCEEDED').event, 'transmission_cut');
+  for (const payload of [{ hookEventName: 'Stop', continuationActive: true }, { hookEventName: 'PreToolUse' }, { hookEventName: 'PostToolUse', error: 'x' }, { hookEventName: 'PreInvocation' }, { hook_event_name: 'Stop' }]) {
+    assert.equal(normalize(payload, 'antigravity'), null);
+  }
+});
+
+test('Antigravity hooks run from the plugin root and always return neutral JSON', t => {
+  const f = fixture(t);
+  const pluginRoot = join(f.root, "Plugin's $folder (agy)");
+  mkdirSync(join(pluginRoot, 'scripts'), { recursive: true });
+  for (const name of readdirSync(join(ROOT, 'scripts')).filter(name => name.endsWith('.mjs'))) copyFileSync(join(ROOT, 'scripts', name), join(pluginRoot, 'scripts', name));
+  const groups = Object.values(json('hooks.json'));
+  assert.equal(groups.length, 1);
+  assert.deepEqual(Object.keys(groups[0]).sort(), ['SessionStart', 'Stop']);
+  for (const [event, handlers] of Object.entries(groups[0])) {
+    assert.equal(handlers.length, 1);
+    for (const input of [JSON.stringify({ hookEventName: event, conversationId: 'c', terminationReason: 'NO_TOOL_CALL' }), 'bad json']) {
+      const result = spawnSync(handlers[0].command, { cwd: pluginRoot, shell: true, env: { ...f.env, AGENT_STARWARS_MUTE: '1' }, input, encoding: 'utf8', timeout: 3000 });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), {});
+      assert.equal(result.stderr, '');
+    }
+  }
+});
+
+test('install-time options sit between defaults and saved preferences', t => {
+  const f = fixture(t);
+  assert.deepEqual(installOptions(f.env), {});
+  assert.deepEqual(installOptions({ AGENT_STARWARS_DEFAULT_DROID: ' ', CLAUDE_PLUGIN_OPTION_DROID: 'C3Po' }), { droid: 'c3po' });
+  assert.equal(configuration({ ...f.env, AGENT_STARWARS_DEFAULT_DROID: 'c3po' }).config.droid, 'c3po');
+  assert.throws(() => configuration({ ...f.env, CLAUDE_PLUGIN_OPTION_DROID: 'nobody' }), /droid/);
+  assert.throws(() => configuration({ ...f.env, AGENT_STARWARS_DEFAULT_PRESET: 'loud' }), /preset/);
+  const claude = { ...f.env, CLAUDE_PLUGIN_OPTION_PRESET: 'attention', CLAUDE_PLUGIN_OPTION_DROID: 'c3po' };
+  let { config } = configuration(claude);
+  assert.equal(config.droid, 'c3po');
+  assert.equal(config.events.prompt_submitted.enabled, false);
+  assert.equal(config.events.agent_completed.enabled, true);
+  updateConfiguration('droid', 'duo', claude);
+  updateConfiguration('preset', 'default', claude);
+  ({ config } = configuration(claude));
+  assert.equal(config.droid, 'duo');
+  assert.equal(config.events.prompt_submitted.enabled, true);
+  const shown = spawnSync(process.execPath, [SCRIPT, 'status'], { env: claude, encoding: 'utf8', timeout: 3000 });
+  assert.match(shown.stdout, /Install options: droid c3po, preset attention \(saved preferences take precedence\)/);
+  assert.deepEqual(status(claude).installOptions, { droid: 'c3po', preset: 'attention' });
+});
+
+test('host manifests expose install options, themes, and Antigravity metadata consistently', () => {
+  const version = json('package.json').version;
+  const claude = json('.claude-plugin/plugin.json');
+  const antigravity = json('.antigravity-plugin/plugin.json');
+  assert.equal(antigravity.version, version);
+  assert.equal(antigravity.name, json('plugin.json').name);
+  assert.ok(!Object.hasOwn(antigravity, 'hooks'));
+  assert.ok(existsSync(join(ROOT, antigravity.logo)));
+  const catalog = JSON.parse(spawnSync(process.execPath, [SCRIPT, 'list', '--json'], { encoding: 'utf8', timeout: 3000 }).stdout);
+  assert.deepEqual(claude.userConfig.droid.options, catalog.droids);
+  assert.deepEqual(claude.userConfig.preset.options, catalog.presets);
+  for (const option of Object.values(claude.userConfig)) assert.ok(option.options.includes(option.default));
+  assert.deepEqual(json('gemini-extension.json').settings.map(setting => setting.envVar), ['AGENT_STARWARS_DEFAULT_DROID', 'AGENT_STARWARS_DEFAULT_PRESET']);
+  for (const theme of json('gemini-extension.json').themes) assert.equal(theme.type, 'custom');
+  for (const name of readdirSync(join(ROOT, 'themes'))) {
+    const theme = json(`themes/${name}`);
+    assert.ok(['dark', 'light'].includes(theme.base));
+    for (const color of Object.values(theme.overrides)) assert.match(color, /^#[0-9a-f]{6}$/i);
+  }
+  const codex = json('plugin.json').extensions['com.openai'].interface;
+  for (const key of ['logo', 'composerIcon']) assert.ok(existsSync(join(ROOT, codex[key])), key);
 });

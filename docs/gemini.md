@@ -6,10 +6,32 @@ Install from GitHub Releases containing the extension assets:
 gemini extensions install https://github.com/mitchtech/agent-starwars
 ```
 
-For a pinned release, add `--ref v0.1.0`. Review hook consent, ensure Node.js 22+
+For a pinned release, add `--ref vX.Y.Z` with the release tag. Review hook consent, ensure Node.js 22+
 and a local audio backend are on Gemini's PATH, and restart Gemini. Update with
 `gemini extensions update agent-starwars` and uninstall with
 `gemini extensions uninstall agent-starwars`.
+
+## Settings and themes
+
+Installation asks for two optional settings, stored by Gemini in the extension's
+`.env` file:
+
+| Setting | Environment variable | Values |
+|---|---|---|
+| Droid | `AGENT_STARWARS_DEFAULT_DROID` | `r2d2`, `c3po`, `both`, `duo`; blank means `duo` |
+| Preset | `AGENT_STARWARS_DEFAULT_PRESET` | `default` or `attention`; blank means `default` |
+
+Change them with `gemini extensions config agent-starwars`, or skip them with
+`--skip-settings`. A choice saved with `agent-starwars droid` or `agent-starwars preset` takes precedence. Gemini
+documents that extensions receive declared setting variables; that hook
+commands receive them is assumed from that rule and covered by fixtures only.
+
+The extension also adds the **Star Wars R2-D2** and **Star Wars C-3PO** color themes. Pick
+them in `/theme`, where they appear with `(agent-starwars)` after the name.
+
+If you move to Antigravity CLI, install the native plugin rather than running
+`agy plugin import gemini`: the Gemini hook events do not exist in Antigravity.
+See [Antigravity integration](antigravity.md).
 
 ## Packaging
 
